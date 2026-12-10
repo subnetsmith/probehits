@@ -73,7 +73,6 @@ If you publish a file on purpose, skip it:
 $ probehits --ignore /db.sql sample/access.log | grep SENT
 SENT  blog.example/.git/HEAD  (git folder)
 SENT  blog.example/.git/config  (git folder)
-SENT  blog.example/db.sql  (database dump)
 ```
 
 On a server: `probehits /var/log/nginx/access.log*`. Rotated `.gz` logs work too.
