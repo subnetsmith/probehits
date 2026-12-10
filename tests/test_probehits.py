@@ -92,7 +92,7 @@ def test_probes(target, kind):
 
 @pytest.mark.parametrize("target", [
     "/", "/index.html", "/.env.example", "/.well-known/security.txt", "/team/repo.git/HEAD",
-    "/environment", "/app.js", "/downloads/setup.zip", "/?next=/.env", "/robots.txt",
+    "/environment", "/app.js", "/downloads/setup.zip", "/?next=/.env", "/robots.txt", "/wp-config.php",
 ])
 def test_normal_paths(target):
     assert classify(target) is None
@@ -107,7 +107,7 @@ def test_real_file_is_sent():
 def test_refused_head_and_empty_are_not_sent():
     assert verdicts(line("/.env", status=404), line("/.env", status=403),
                     line("/.env", method="HEAD", size=0)) == {}
-    assert verdicts(line("/wp-config.php", size=0)) == {"/wp-config.php": "empty"}
+    assert verdicts(line("/.env", size=0)) == {"/.env": "empty"}
 
 
 def test_site_that_answers_everything():

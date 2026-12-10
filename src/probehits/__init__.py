@@ -27,10 +27,12 @@ MAX_LINE = 64 * 1024  # longer lines are junk, or an attempt to slow us down
 # ---------------------------------------------------------------- log formats
 
 # nginx "combined", Apache common/combined/vhost_combined, Traefik's text log.
-# [^\[]* rather than .*? keeps matching linear on hostile lines.
+# [^\[]* and the possessive ++ and *+ stop the regex from backtracking, so a
+# hostile line cannot make it slow. \\. steps over the \" that Apache writes.
 COMBINED_RE = re.compile(
     r'^(?:(?P<host>\S+):\d+ )?(?P<client>\S+) \S+ [^\[]*\[(?P<time>[^\]]+)\] '
-    r'"(?P<method>[A-Z]+) (?P<target>\S+)[^"]*" (?P<status>\d{3}) (?P<size>\d+|-)'
+    r'"(?P<method>[A-Z]+) (?P<target>(?:[^"\\\s]|\\.)++)(?:[^"\\]|\\.)*+" '
+    r'(?P<status>\d{3}) (?P<size>\d+|-)'
 )
 # Nginx Proxy Manager, both its "proxy" and its "standard" format.
 NPM_RE = re.compile(
@@ -106,6 +108,7 @@ def parse_time(value):
 
 # (kind, what it gives away, pattern). Matched on the lowercased, decoded path.
 # First match wins, so the specific kinds come before the general ones.
+# wp-config.php is left out on purpose: PHP runs it, so a 200 there is normal.
 RULES = [(kind, why, re.compile(pattern)) for kind, why, pattern in [
     ("env file", "usually holds database passwords and API keys",
      r"/\.env(?!\.(example|sample|dist|template)$)([._-][\w.-]+)?$"),
@@ -124,7 +127,7 @@ RULES = [(kind, why, re.compile(pattern)) for kind, why, pattern in [
      r"\.(php|ya?ml|json|ini|conf|config|py)(~|\.(bak|old|orig|save|swp|txt|\d))$|/\.[^/]+\.sw[op]$"),
     ("app config", "often holds passwords and internal host names",
      r"/(docker-)?compose(\.[\w-]+)?\.ya?ml$|/config/(database|secrets)\.yml$"
-     r"|/appsettings(\.\w+)?\.json$|/\.vscode/sftp\.json$|/web\.config$|/wp-config\.php$"),
+     r"|/appsettings(\.\w+)?\.json$|/\.vscode/sftp\.json$|/web\.config$"),
     ("debug page", "shows settings, memory or live requests",
      r"/server-(status|info)$|/(php)?info\.php$|/_profiler(/|$)|/debug/pprof(/|$)"
      r"|/actuator/(env|heapdump|configprops|httpexchanges|threaddump)(/|$)"),
@@ -217,7 +220,7 @@ class Log:
         really be copies of each other.
         """
         if hit.size == 0:
-            return "empty"  # e.g. wp-config.php was run by PHP, not sent
+            return "empty"
         if hit.size in self.home_sizes[hit.host]:
             return "same page"
         if len(self.kinds_by_size[hit.host, hit.size]) > 1:
@@ -253,7 +256,8 @@ def report(log, show_all):
         print(f"  {plural(hit.size, 'byte')}, {plural(hit.count, 'time')}, "
               f"to {safe(', '.join(clients[:3]))}{more}")
         if hit.times:
-            print(f"  first {min(hit.times):%Y-%m-%d %H:%M} UTC, last {max(hit.times):%Y-%m-%d %H:%M} UTC")
+            first, last = (f"{t:%Y-%m-%d %H:%M} UTC" for t in (min(hit.times), max(hit.times)))
+            print(f"  {first}" if first == last else f"  first {first}, last {last}")
         print(f"  {hit.why}")
 
     print()
