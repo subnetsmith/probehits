@@ -1,0 +1,47 @@
+name: tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install . pytest
+      - run: pytest
+      # The runner has nginx, so also check against logs a real server wrote:
+      # one site with a forgotten .env, and one that answers every path.
+      - name: real nginx
+        run: |
+          mkdir -p "$RUNNER_TEMP/t/leaky/.git" "$RUNNER_TEMP/t/app" && cd "$RUNNER_TEMP/t"
+          echo '<h1>hello</h1>' | tee leaky/index.html app/index.html
+          echo 'DB_PASSWORD=made-up' > leaky/.env
+          echo 'ref: refs/heads/main' > leaky/.git/HEAD
+          cat > nginx.conf <<CONF
+          pid $PWD/nginx.pid;
+          error_log $PWD/error.log;
+          events {}
+          http {
+            client_body_temp_path $PWD/body; proxy_temp_path $PWD/proxy;
+            fastcgi_temp_path $PWD/fcgi; uwsgi_temp_path $PWD/uwsgi; scgi_temp_path $PWD/scgi;
+            server { listen 127.0.0.1:8081; root $PWD/leaky; access_log $PWD/leaky.log; }
+            server { listen 127.0.0.1:8082; root $PWD/app; access_log $PWD/app.log;
+                     location / { try_files \$uri /index.html; } }
+          }
+          CONF
+          nginx -c "$PWD/nginx.conf"
+          for port in 8081 8082; do
+            for path in / /.env /%2egit/HEAD /backup.zip /db.sql; do
+              curl -s -o /dev/null "http://127.0.0.1:$port$path"
+            done
+          done
+          nginx -c "$PWD/nginx.conf" -s quit && sleep 1
+          cat leaky.log app.log
+          code=0; probehits leaky.log | tee out.txt; code=${PIPESTATUS[0]}
+          test "$code" = 1
+          test "$(grep -c ^SENT out.txt)" = 2
+          grep -q '2 refused' out.txt
+          probehits --all app.log
