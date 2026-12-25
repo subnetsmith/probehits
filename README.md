@@ -2,30 +2,12 @@
 
 [![tests](https://github.com/subnetsmith/probehits/actions/workflows/ci.yml/badge.svg)](https://github.com/subnetsmith/probehits/actions/workflows/ci.yml)
 
-Reads an nginx, Apache, Caddy, Traefik or Nginx Proxy Manager access log and shows which bot probes for secret files (`.env`, `.git`, backups, database dumps) your server really answered.
+Reads an nginx, Apache, Caddy, Traefik or Nginx Proxy Manager access log and shows which bot probes for secret files (`.env`, `.git`, backups, database dumps) your server really answered, and how to fix each one.
 
-```
-$ probehits sample/access.log
-Read 76 requests, 42 probes for secret files
-
-SENT  blog.example/.git/HEAD  (git folder)
-  21 bytes, 1 time, to 203.0.113.9
-  2026-12-08 03:30 UTC
-  the whole source code and its history can be rebuilt from it
-
-SENT  blog.example/.git/config  (git folder)
-  266 bytes, 3 times, to 192.0.2.77, 198.51.100.23, 203.0.113.9
-  first 2026-12-08 03:14 UTC, last 2026-12-08 19:23 UTC
-  the whole source code and its history can be rebuilt from it
-
-SENT  blog.example/db.sql  (database dump)
-  48211 bytes, 1 time, to 192.0.2.77
-  2026-12-08 19:23 UTC
-  holds the site's data, often with user accounts
-
-Treat every password and key in these files as known: change them, then block the path.
-Not counted: 26 refused, 10 got the site's normal page, 1 got an empty answer
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.svg">
+  <img alt="Terminal: probehits sample/access.log, with its real output on the included sample: two files from a .git folder and a database dump were sent, each with a fix, then the config lines that block hidden files" src="docs/demo-light.svg">
+</picture>
 
 ## Install
 
@@ -37,9 +19,22 @@ Python 3.11 or newer. No other dependencies.
 
 ## Use
 
-The log in `sample/access.log` is made up: a blog that forgot to hide two things, and an app that answers every path with the same page.
+On the web server, no arguments are needed. It reads every access log, rotated `.gz` ones too, in the current folder and in the usual places (`/var/log/nginx`, `apache2`, `httpd`, `caddy`, `traefik`, and Nginx Proxy Manager's `data/logs`), and says which ones it read:
 
-Add `--all` to also list the "200 OK" answers that were not counted, and why:
+```
+sudo probehits
+```
+
+`sudo` is there because most systems do not let everyone read these logs. If `sudo` cannot find the command, use `sudo $(which probehits)`.
+
+You can also name the logs, or read a container's log from a pipe (Caddy and Traefik only write one if access logs are switched on):
+
+```
+probehits /var/log/nginx/shop.access.log*
+docker logs caddy 2>&1 | probehits -
+```
+
+The logs in `sample/` are made up. The picture above is a blog that forgot to hide two things, next to an app that answers every path with the same page. Add `--all` to also list the "200 OK" answers that were not counted, and why:
 
 ```
 $ probehits --all sample/access.log | tail -12
@@ -57,14 +52,22 @@ Not counted: 26 refused, 10 got the site's normal page, 1 got an empty answer
   empty            0 bytes  blog.example/dump.sql
 ```
 
-Read from a pipe with `-`. Without the files that got out, the log is clean:
+When the log alone cannot settle it, it says `CHECK` instead of `SENT`:
 
 ```
-$ grep -v '\.git\|db.sql' sample/access.log | probehits -
-Read 67 requests, 33 probes for secret files
+$ probehits sample/unsure.log
+Read 4 requests, 3 probes for secret files
 
-No secret file was sent.
-Not counted: 24 refused, 8 got the site's normal page, 1 got an empty answer
+CHECK /index.php?page=../../../../etc/passwd  (system file in a query)
+  in sample/unsure.log
+  1846 bytes, 1 time, to 203.0.113.9
+  2026-12-09 02:10 UTC
+  most pages ignore this and answer as usual, but a broken one sends the file
+  fix: open the address yourself: if you see lines like root:x:0:0, switch the app off until it is updated
+
+CHECK means the log alone cannot tell: open the address and see if it is the real file.
+Not counted: 1 refused, 0 got the site's normal page, 0 got an empty answer
+Also 1 to status pages from this machine itself
 ```
 
 If you publish a file on purpose, skip it:
@@ -75,39 +78,45 @@ SENT  blog.example/.git/HEAD  (git folder)
 SENT  blog.example/.git/config  (git folder)
 ```
 
-On a server: `probehits /var/log/nginx/access.log*`. Rotated `.gz` logs work too.
+`--json` prints every answer with its verdict, for scripts. Colours only show in a terminal, and `NO_COLOR=1` turns them off.
 
-Exit codes: 0 nothing was sent, 1 a secret file was sent, 2 wrong options, 3 a file could not be read or had no requests in it. So it fits in a cron job.
+Exit codes: 0 nothing was sent, 1 something is marked SENT or CHECK, 2 wrong options, 3 a log could not be read or had no requests in it. So it fits in a cron job.
 
 ## Why it's useful
 
-Every public site is asked for `/.env` and `/.git/config` all day, so the log is full of noise. The one line that matters is the one where the server said yes. If you find it, you know which passwords to change, when the file got out, and who took it.
+Every public site is asked for `/.env` and `/.git/config` all day, so the log is full of noise. The line that matters is the one where the server said yes. If you find it, you know which passwords to change, when the file got out, and which addresses took it.
 
 ## How it works
 
-- Each log line is turned into the same few fields: client, host, path, status and size.
-- The path is decoded twice and tidied, so `/%2eenv` and `//.env` count as `/.env`. Then it is matched against a short list of secret file names.
-- Only 200 and 206 answers to requests that carry a body are kept. A 403 or 404 means the file did not get out.
+- Each log line is turned into the same few fields: client, host, path, status and size. If the lines do not name the host, each log file counts as its own site.
+- The path is decoded twice and tidied, so `/%2eenv` and `//.env` count as `/.env`. Then it is matched against a list of secret file names.
+- Only 200 and 206 answers that carry a body are kept. A 403 or 404 means the file did not get out.
 - Many apps answer "200 OK" to every path. They send the same page each time, so the size gives it away: it is the same as the home page, or the same for two unrelated probes such as `/.env` and `/db.sql`. Those are not counted.
+- Some of those apps write the path into the page, so each size is different. If a site answered three or more kinds of probe and never refused one, its results are marked `CHECK`.
+- Status pages read by the machine itself (`127.0.0.1`) are normal monitoring and are not counted.
 - Text from the log is stripped of control characters before printing, because attackers choose what goes in it.
+- `tests/real-servers.sh` runs in CI: it starts real Apache, nginx, Caddy and Traefik containers with a forgotten `.env`, checks the logs they write, then adds the suggested block lines and checks that `/.env` is refused and `/.well-known/` still works.
 
 ## Limits
 
-- It reads logs. It does not send requests, block anything or fix your config.
+- It reads logs. It does not send requests, block anything or change your config.
 - It judges by name, status and size. It cannot see what was in the file, so check each result yourself.
-- An "answers everything" app whose page changes size on each request can be flagged by mistake. So can one behind Apache's `%O` size field, which counts headers too.
-- Plain nginx logs do not name the host. If several sites share one log file, their results are mixed together.
+- Two real files that happen to have the same size as each other or as the home page are taken for the normal page. `--all` lists them.
+- An app that answers everything can still be marked `SENT` by mistake: if it was only asked for one or two kinds of file, if pages are compressed for some visitors and not others, or if Apache logs `%O`, which counts headers too.
+- If several sites share one log and its lines do not name the host, their results are mixed together.
+- Behind another proxy, the addresses may be the proxy's and not the visitors'.
+- The block lines cover hidden files and folders (names that start with a dot). In nginx, a `location ^~` or `location =` block for the same path wins over them. Move other files, such as `db.sql`, out of the web root.
 - A file with a name that is not on the list is missed. A clean result only covers the days in the log.
 - Custom log formats are skipped, and the number of skipped lines is shown.
 - `wp-config.php` itself is not checked, because PHP normally runs it and sends an empty page. Copies such as `wp-config.php.bak` are.
+- Nginx Proxy Manager's format is tested with sample lines, not with a running copy.
 
 ## Run the tests
 
 ```
 pip install . pytest
 pytest
+sh tests/real-servers.sh    # needs Docker
 ```
-
-The automatic tests also start a real nginx and check the log it writes.
 
 Only use on logs from systems you own or have permission to test.
