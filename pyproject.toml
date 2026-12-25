@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "probehits"
-version = "0.1.0"
+version = "0.2.0"
 description = "Read an nginx, Apache, Caddy or Traefik access log and show which probes for secret files got a real answer"
 readme = "README.md"
 license = {text = "MIT"}
