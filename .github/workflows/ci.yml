@@ -45,3 +45,5 @@ jobs:
           test "$(grep -c ^SENT out.txt)" = 2
           grep -q '2 refused' out.txt
           probehits --all app.log
+      - name: real Apache, Caddy, Traefik and nginx in Docker
+        run: sh tests/real-servers.sh
